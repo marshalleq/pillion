@@ -181,7 +181,12 @@ def load(path: str | Path, long_edge: int, allow_mono_preview: bool = False) -> 
             # Some "raw" containers (e.g. DNG from scanners) are plain TIFFs vips can read.
             pass
     if ext in HEIF_EXTENSIONS:
-        return _load_heif(path, long_edge)
+        try:
+            return _load_heif(path, long_edge)
+        except ValueError:
+            # Not really HEIF: some phone exports are JPEGs with a .HEIC name.
+            # Fall through to libvips, which detects the format from content.
+            pass
     try:
         return Decoded(_vips_to_numpy(_thumb_file(path, long_edge)), "vips")
     except pyvips.Error as first:
