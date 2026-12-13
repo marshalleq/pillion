@@ -723,10 +723,16 @@ Reports for other applications (and corrections) are very welcome.
 ## Roadmap
 
 * **Watch mode in a Docker image,** so new photos are tagged as they arrive,
-  running on the NAS or any machine with a GPU.
+  running on the NAS or any machine with a GPU, with the model either in the
+  container or behind a model router (e.g. LiteLLM).
+* **Portable state:** a config file with a configurable state-database
+  location, library-relative paths, and rebuilding state from existing
+  sidecars, so work done on one machine is never redone on another.
 * **Optional remote models** through an OpenAI-compatible endpoint (LiteLLM,
   Ollama, vLLM), so a vision-language model elsewhere on the network can add
   captions or extra tags.
+
+Design notes for these are in [docs/design-docker-and-routing.md](docs/design-docker-and-routing.md).
 * Calibrate the multi-resolution fusion against a labelled benchmark.
 * Optional natural-language captions (`dc:description`) from a vision-language
   model.
