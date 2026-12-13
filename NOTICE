@@ -1,0 +1,20 @@
+pillion
+Copyright 2026 The pillion authors. Licensed under the Apache License 2.0.
+
+This product includes software derived from:
+
+* Recognize Anything / RAM++ (https://github.com/xinyu1205/recognize-anything)
+  Copyright (c) Xinyu Huang et al. Apache License 2.0.
+  Files: src/pillion/model/ram_plus.py (re-implemented inference path),
+  src/pillion/model/swin_transformer.py, src/pillion/data/ram_tag_list*.txt
+
+* Swin Transformer (https://github.com/microsoft/Swin-Transformer)
+  Copyright (c) Microsoft Corporation. MIT License.
+  (via the RAM++ copy in src/pillion/model/swin_transformer.py)
+
+The RAM++ model weights are downloaded at first run from
+https://huggingface.co/xinyu1205/recognize-anything-plus-model (Apache License 2.0).
+
+Runtime dependencies keep their own licences, notably libvips (LGPL-2.1+),
+LibRaw via rawpy (LGPL-2.1 / CDDL-1.0), ExifTool (Artistic / GPL),
+pillow-heif and libheif (BSD-3 / LGPL-3), PyTorch (BSD-3), timm (Apache-2.0).

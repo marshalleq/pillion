@@ -1,0 +1,36 @@
+[project]
+name = "pillion"
+version = "0.1.0"
+description = "Pillion, a sidecar tagger: fast GPU image tagging into standard XMP sidecars (digiKam compatible). Never touches your images."
+readme = "README.md"
+license = "Apache-2.0"
+authors = [
+    { name = "Marshalleq", email = "13308996+marshalleq@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "torch>=2.7",
+    "huggingface-hub>=0.25",
+    "numpy>=1.26",
+    "pillow>=11",
+    "pyvips[binary]>=3.0",
+    "rawpy>=0.24",
+    "scipy>=1.13",
+    "pillow-heif>=1.9.0",
+    "rich>=15.0.0",
+]
+
+[project.scripts]
+pillion = "pillion.cli:main"
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[build-system]
+requires = ["uv_build>=0.10.12,<0.11.0"]
+build-backend = "uv_build"

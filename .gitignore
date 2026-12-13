@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+# never commit personal test photos or their sidecars
+testdata/
+*.xmp
+*.sqlite
