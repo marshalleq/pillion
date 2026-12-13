@@ -358,10 +358,22 @@ def _run_tagging(todo, opts: Options, tagger: "Tagger", state: State, settings: 
         batch_paths.clear()
         batch_views.clear()
 
+    # Backpressure: decoders are usually faster than the GPU, and imap_unordered
+    # would otherwise buffer every decoded image in RAM (~4 MB each at 1152 px).
+    # The pool's feeder thread blocks here until the main loop has consumed one.
+    in_flight = threading.BoundedSemaphore(max(4 * opts.batch_size, 4 * opts.workers))
+
+    def throttled():
+        for p in todo:
+            in_flight.acquire()
+            yield p
+
     try:
         with ctx.Pool(opts.workers, initializer=_init_worker,
                       initargs=(opts.scales, opts.allow_mono_preview)) as pool:
-            for path, views, source, dt, err in pool.imap_unordered(_decode, todo, chunksize=2):
+            for path, views, source, dt, err in pool.imap_unordered(_decode, throttled(),
+                                                                    chunksize=2):
+                in_flight.release()
                 stats.decode_time += dt
                 if err:
                     stats.failed += 1
