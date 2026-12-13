@@ -272,21 +272,33 @@ appear in *Settings → Configure digiKam*.
 
 * **digiKam keeps its own database** (SQLite or MySQL/MariaDB). File metadata
   is something it imports from, and optionally writes back to.
-* **When it reads sidecars.** With *Metadata → Sidecars → "Read from sidecar
-  files"* ticked, a photo's modification time is taken as the newer of the
-  image's and its sidecar's. During a collection scan (at startup if
-  *Collections → "Scan for new items at startup"* is ticked, or from *Tools →
-  Maintenance*), a photo whose time or size differs from its database record
-  is re-read. So **writing a sidecar is enough** for digiKam to pick up the
-  change on its next scan.
+* **When it notices a sidecar.** With *Metadata → Sidecars → "Read from
+  sidecar files"* ticked, a photo's modification time is taken as the newer of
+  the image's and its sidecar's, so a collection scan (at startup, or from
+  *Tools → Maintenance*) notices that the photo changed.
+* **New photos vs photos it already knows.** For a photo digiKam has **never
+  seen**, it reads everything, tags included, from the file and sidecar. For a
+  photo **already in its database**, what a scan does with a change depends on
+  *Metadata → Behavior → "Rescan file when files are modified"*:
+  * **Off (the default):** it only refreshes basic file information. **Tags
+    are not read**, so new sidecar tags never reach the database this way.
+  * **On:** a *clean* rescan, described in the next point.
 * **Fast scan.** With *"Fast scan (detects new, deleted and renamed items)"*
   on, digiKam skips folders whose own modification time hasn't changed.
   Creating a sidecar, or atomically replacing one as Pillion does,
   changes the folder's time, so the folder is scanned.
-* **Importing tags only ever adds.** When digiKam re-reads a file's metadata
-  it adds the tags it finds to the database. It does **not** remove database
-  tags that are missing from the file; only pick and colour labels are
-  replaced. See [warning 2](#warnings).
+* **Importing into a known photo replaces, it doesn't add.** Every way of
+  importing metadata for a photo already in the database does the same clean
+  rescan: the "Rescan file when files are modified" setting, *Album → "Reread
+  Metadata From Files"* (or *Item → "Reread Metadata From Selected Files"*),
+  and *Tools → Maintenance → "Sync Metadata and Database"* with *"From image
+  metadata to database"*. A clean rescan first **removes** the photo's tags,
+  rating, colour and pick labels, GPS position, captions and face rectangles
+  from the database (each only if the matching "save … to metadata" option is
+  on), then reads them back from the file and sidecar. Anything that was only
+  in the database is gone. digiKam's own tooltip says it: "information in the
+  database will be overwritten with data from the files' metadata". See
+  [warning 2](#warnings).
 * **It reads only the first non-empty keyword field.** digiKam looks for
   hierarchical tags in a priority order, starting with `digiKam:TagsList` and
   then other fields such as `lr:hierarchicalSubject` and `dc:subject`, and
@@ -316,13 +328,30 @@ For a "metadata beside the file" workflow:
   timestamps touched.
 * Leave **"Use lazy synchronization"** off unless you specifically want it.
 
-With these settings, tags flow both ways:
+With these settings:
 
-* **Pillion → digiKam:** close digiKam, run the tagger, then start
-  digiKam. Its startup scan imports the new tags.
 * **digiKam → sidecar:** add or remove a tag in digiKam and it is written to
   the database and the sidecar straight away. Pillion sees deletions on
   its next run and respects them.
+* **Pillion → digiKam, new photos:** tag them before digiKam first sees them
+  (or before its next scan) and their tags arrive with them.
+* **Pillion → digiKam, photos digiKam already has:** this needs a clean
+  rescan, which replaces database metadata with what's in the files. It's
+  safe **only if your files already hold everything your database does**:
+  for example if digiKam has always written tags, ratings, labels and faces
+  to files or sidecars. If you're not sure:
+  1. **Back up the digiKam database.**
+  2. Test on one album that has hand-made tags, ratings and faces: *Album →
+     "Reread Metadata From Files"*, then check nothing is missing.
+  3. If it's clean, import the rest the same way, or with *Tools →
+     Maintenance → "Sync Metadata and Database"*, *"From image metadata to
+     database"*.
+
+  If the test loses something, write the database to the files first
+  (*"From database to image metadata"*), **but only before running Pillion
+  on those photos**: digiKam writes its complete tag list, which would
+  replace Pillion's tags in sidecars that already have them (see
+  [warning 1](#warnings)).
 
 ### Sidecar naming in digiKam
 
@@ -367,13 +396,18 @@ unless the write mode is "Write to XMP sidecar only".
    tags in digiKam *after* Pillion has written its sidecar but *before*
    digiKam has imported it, digiKam writes its own, older tag list to the
    sidecar and the new machine tags for that photo are lost. The safe workflow
-   is: close digiKam, run the tagger, start digiKam and let the startup scan
-   finish. The same applies to any application that caches metadata and writes
+   is: close digiKam, run the tagger, then import the tags (see
+   [Recommended digiKam settings](#recommended-digikam-settings)) before
+   editing tags on those photos. The same applies to any application that caches metadata and writes
    it back.
-2. **⚠ Removing a tag outside digiKam does not remove it from digiKam.**
-   digiKam's import only adds tags. Remove tags *in* digiKam, which updates the
-   database and the sidecar together. Pillion itself never removes
-   tags.
+2. **⚠ Importing into digiKam can delete database-only metadata.** For
+   photos digiKam already knows, its startup scan ignores new sidecar tags
+   unless "Rescan file when files are modified" is on, and that option (like
+   "Reread Metadata From Files" and the maintenance sync from files) replaces
+   the photo's tags, ratings, labels, GPS, captions and face rectangles in the
+   database with what's in the files. Back up the database and test on one
+   album first; see [Recommended digiKam settings](#recommended-digikam-settings).
+   Pillion itself never removes tags.
 3. **⚠ digiKam reads only the first non-empty tag field.** A tool that writes
    only `dc:subject` into a sidecar that already has `digiKam:TagsList` will be
    ignored by digiKam. Pillion keeps the fields consistent; other tools
@@ -383,8 +417,10 @@ unless the write mode is "Write to XMP sidecar only".
    (see above).
 5. **⚠ Shared sidecars.** With `base`-style naming, `IMG_1.CR2` and
    `IMG_1.JPG` share `IMG_1.xmp`, so tags from both end up in one file.
-6. **⚠ Don't use digiKam's "Reread metadata from files" as a way to sync
-   removals.** It will not remove tags from the database (see 2).
+6. **⚠ Remove tags in digiKam, not in the sidecar.** digiKam won't notice a
+   removal made outside it until a clean rescan, and that rescan replaces
+   everything else as well (see 2). Removing tags in digiKam updates the
+   database and the sidecar together.
 
 ## Resolution and accuracy
 
