@@ -43,6 +43,15 @@ digiKam-only: it's plain XMP, so other software that reads keyword sidecars
 can search the same tags. See [Other applications](#other-applications) for
 how each reads and writes them.
 
+> **⚠ Back up your photo application's database, and your existing `.xmp`
+> sidecars, before you do anything with this.** Importing tags into digiKam
+> *replaces* what it holds for a photo. Get a setting wrong and you can lose
+> people's names, face regions, ratings and more, across every computer that
+> shares the database.
+>
+> **If your photos already have sidecars** (`IMG_1234.xmp` *or*
+> `IMG_1234.CR2.xmp`), [read this before your first run](#-before-you-run-existing-sidecars).
+
 > **Status:** early (0.1). It works end to end and I've run it against my own
 > library, but it is new software: try it on a copy of a folder first, and
 > read the [warnings](#warnings).
@@ -198,14 +207,65 @@ exists next to each image (preferring `ext`, creating `ext` when there is
 none). When several images share one `base`-style sidecar, their tags are
 merged into it; writes to the same sidecar are serialised, so nothing is lost.
 
-If a folder already has Lightroom-style `IMG_1234.xmp` files and you use the
-default `ext` style, Pillion creates `IMG_1234.CR2.xmp` alongside and
-leaves the Lightroom file untouched.
+### ⚠ Before you run: existing sidecars
 
-> **digiKam users:** digiKam reads only one naming style at a time; see
-> [Sidecar naming in digiKam](#sidecar-naming-in-digikam). If your library
-> already contains Lightroom-style `IMG_1234.xmp` files, digiKam is probably
-> ignoring them today.
+**Back up your database and your sidecars first.**
+
+Sidecars come in two namings, and Pillion can write either:
+
+| Naming | `--sidecar-style` | digiKam's *"compatible with commercial programs"* |
+|---|---|---|
+| `IMG_1234.CR2.xmp` | `ext` (default) | unticked (default) |
+| `IMG_1234.xmp` | `base` | ticked |
+
+**Use the style your application already reads.** If you do, Pillion merges
+into your existing sidecars and nothing below happens.
+
+If you use the other one, Pillion creates a second sidecar and leaves the first
+untouched, **and copies nothing from it**: a new sidecar is seeded from the
+keywords inside the image only. Your people tags and face regions stay in the
+old file. This applies in both directions. Then:
+
+* **Importing Pillion's tags removes the names.** You switch digiKam to the new
+  naming and reread metadata. A reread replaces, so people and face regions
+  that exist only in the old files are removed from the database.
+* **Two computers sharing one database undo each other.** If one has the
+  option ticked and another does not, each decides that files the other
+  recorded have changed. With *"Rescan file when files are modified"* on, a
+  startup scan then replaces the tags: one side drops your new tags, the other
+  drops your people. It also makes the scan very slow, because every such file
+  is read again.
+
+`--sidecar-style auto` does not protect you: where both files exist it writes
+`IMG_1234.CR2.xmp`, and where neither exists it creates that one, whichever
+your application reads.
+
+**Do this first:**
+
+1. Check that sidecar option on **every** computer that opens the database. It
+   must be the same on all of them.
+2. See which namings your folders already have, and run Pillion with the
+   matching `--sidecar-style`.
+3. If you want to change naming, or Pillion has already written the other one,
+   copy the people across with digiKam closed, before anything rereads the
+   files. `--into ext` copies into `IMG_1234.CR2.xmp`; `--into base` copies
+   into `IMG_1234.xmp`. Choose the one digiKam will read:
+
+   ```sh
+   python3 tools/merge_people.py /path/to/photos ~/pillion-merge --into ext          # report
+   python3 tools/merge_people.py /path/to/photos ~/pillion-merge --into ext --apply  # do it
+   ```
+
+   It adds people tags and face regions only (where the target file does not
+   exist yet, it copies the whole source file), and backs up each sidecar it
+   changes. **Ratings, labels, captions, GPS and your other keywords are not
+   copied**, so keep your backup. `IMG_1234.xmp` is shared by a raw and its
+   JPEG, so merging into it combines the people from both.
+4. Reread one album and check it before doing the whole library.
+
+If it has already happened, stop digiKam on every computer and turn off
+*"Scan for new items at startup"* and *"Rescan file when files are modified"*.
+The names are still in your old sidecars: run the merge, then reread.
 
 ### Fields written
 
@@ -442,7 +502,10 @@ unless the write mode is "Write to XMP sidecar only".
    a removal made outside it until a clean rescan, which replaces everything
    else too (see 2). Removing a tag in digiKam updates the database and the
    sidecar together, and Pillion respects the removal.
-6. **⚠ Shared sidecars.** With `base`-style naming, `IMG_1.CR2` and
+6. **⚠ Nothing is copied from one sidecar naming to the other**, including
+   people and face regions. See
+   [before you run](#-before-you-run-existing-sidecars).
+7. **⚠ Shared sidecars.** With `base`-style naming, `IMG_1.CR2` and
    `IMG_1.JPG` share `IMG_1.xmp`, so tags from both end up in one file.
 
 ## Resolution and accuracy
@@ -781,6 +844,11 @@ Reports for other applications (and corrections) are very welcome.
 
 ## Roadmap
 
+* **Migrating between sidecar namings** (`IMG_1234.CR2.xmp` and
+  `IMG_1234.xmp`, in either direction), for example to share a library with
+  Lightroom. It has to carry across everything, not just people as
+  `tools/merge_people.py` does: keywords, ratings, labels, captions, GPS and
+  face regions, with a report of conflicts before anything is written.
 * **Watch mode in a Docker image,** so new photos are tagged as they arrive,
   running on the NAS or any machine with a GPU, with the model either in the
   container or behind a model router (e.g. LiteLLM).
