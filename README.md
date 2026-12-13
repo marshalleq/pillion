@@ -35,8 +35,13 @@ Pillion does the same job differently:
   each photo. digiKam (and anything else that reads XMP sidecars) imports them
   from there, and the tags travel with the files.
 
-It's built with digiKam in mind, and I've documented exactly how digiKam
-handles metadata below, because the details matter.
+I designed it around digiKam, so the advice in this README about tags (the
+`ai/` hierarchy, which fields come first, sidecar naming, import settings) is
+written from digiKam's point of view, and I've documented exactly how digiKam
+handles metadata because the details matter. But nothing in the files is
+digiKam-only: it's plain XMP, so other software that reads keyword sidecars
+can search the same tags. See [Other applications](#other-applications) for
+how each reads and writes them.
 
 > **Status:** early (0.1). It works end to end and I've run it against my own
 > library, but it is new software: try it on a copy of a folder first, and
@@ -451,11 +456,42 @@ Rough planning numbers: the default mode handles about 60,000–70,000 photos an
 hour, `--scales 384,768` about twice that, and `--scales 384` five to seven
 times that, until storage becomes the limit.
 
+### Smaller machines
+
+Most people don't have a 4090, and Pillion doesn't need one:
+
+* **GPU memory:** the default mode at `--batch-size 16` uses about 11 GB
+  on the GPU. On a 12–16 GB card use `--batch-size 8`; on 8 GB use
+  `--batch-size 4`, or `--scales 384`, which needs far less.
+* **Older or mid-range GPUs:** throughput scales roughly with the card's
+  half-precision (fp16) speed, so a mid-range current card might manage a
+  quarter to a half of the 4090 figures. That's still many times faster than
+  digiKam's built-in tagger.
+* **No GPU:** it runs on the CPU, but expect well under one image a second at
+  the default scales. Use `--scales 384` and let it run overnight, or run it on
+  a machine with a GPU against the same network share.
+* **Apple Silicon:** see [macOS](#macos).
+
+I'm measuring these on other hardware I have; numbers will go here:
+
+| Machine | `--scales 384` | Default (384 + 1152) |
+|---|---|---|
+| RTX 4090, Ryzen 9 9950X3D | ~170 images/s | ~21–22 images/s |
+| RTX 5060 Ti 16 GB, Threadripper 2950X | to be measured | to be measured |
+| Apple M1 Pro, 32 GB | to be measured | to be measured |
+| Ryzen 7 5800X, no GPU | to be measured | to be measured |
+
+To measure your own: `pillion --dry-run --no-state --limit 500 /some/folder`
+prints images per second at the end without writing anything. Results from
+other hardware are very welcome.
+
 ### Getting the best speed
 
 * **Choose the scales for the job:** `--scales 384` for a quick first pass, the
   default for the best tags.
-* **Use `--compile yes`** on big runs.
+* **`--compile`** is switched on automatically for runs of 2,000+ images on
+  NVIDIA GPUs (you'll see "compiling it" in the first lines); use
+  `--compile yes` to force it for smaller runs.
 * **Workers:** the default (CPU threads minus 2) suits most machines. If GPU
   utilisation (`nvidia-smi`) drops well below 90 % during a run, decoding or
   storage is the limit; more workers only help when the CPUs are what's
@@ -599,9 +635,53 @@ relying on it.
   agree, or you get mysterious stalls.
 * On 10/25 GbE, make sure the NIC uses multiple queues (RSS) and that the link
   doesn't share a congested switch uplink.
-* **On 1 GbE** (about 110 MB/s) the network limits TIFF scans and monochrome
-  raws. Consider running Pillion **on the NAS itself** if it has (or
-  can take) a GPU, or tag over the network with `--scales 384` overnight.
+* **Slower links:** see [Slower networks](#slower-networks-1-gbe-25-gbe-and-wi-fi)
+  above.
+
+### Slower networks: 1 GbE, 2.5 GbE and Wi-Fi
+
+For most people the network is 1 GbE, 2.5 GbE (common on newer PCs, Macs and
+NAS boxes) or Wi-Fi. What matters is how many bytes each image costs, which I
+measured on my library:
+
+| File | Bytes read per image |
+|---|---|
+| Phone or camera JPEG | the whole file, typically 2–10 MB |
+| Raw (CR2, CR3, NEF …) with a colour preview | about a quarter to a third of the file: ~2 MB for CR3, ~7 MB for CR2 |
+| DNG, PNG | the whole file |
+| Scanner TIFF | the whole file unless it has a reduced-size copy; 25–130 MB in my scans |
+
+Divide what the link can really deliver by those sizes to get the most images
+a second the network allows:
+
+| Link | Real throughput | JPEG (~5 MB) | Raw (~7 MB read) | Scan TIFF (~100 MB) |
+|---|---|---|---|---|
+| Wi-Fi 5 | ~30–50 MB/s | ~6–10/s | ~4–7/s | ~0.3–0.5/s |
+| Wi-Fi 6/6E, good signal | ~60–100 MB/s | ~12–20/s | ~9–14/s | ~0.6–1/s |
+| 1 GbE | ~110 MB/s | ~22/s | ~16/s | ~1/s |
+| 2.5 GbE | ~280 MB/s | ~56/s | ~40/s | ~2.8/s |
+| 10 GbE | ~1,100 MB/s | ~220/s | ~160/s | ~11/s |
+
+(These are network ceilings. The overall speed is the lower of this and what
+your GPU manages: ~22 images/s for a 4090 in the default mode.)
+
+What that means in practice:
+
+* **2.5 GbE is plenty for photos** in the default mode; only large scans are
+  limited by the network.
+* **1 GbE** keeps up with a fast GPU for JPEG and raw in the default mode, but
+  `--scales 384` will be network-bound, and scans crawl. Tag scan folders
+  overnight, or run Pillion on the NAS.
+* **Wi-Fi works**, just slower and less predictably. Use a wired connection for
+  the first big run if you can, and keep Wi-Fi for topping up new photos.
+* **Read-ahead** (see [Linux NFS client](#linux-nfs-client)): the large value
+  I use helps big sequential files on a fast link. For a mostly-raw library on
+  1 GbE or Wi-Fi it may fetch more than Pillion needs, since only part of each
+  raw file is read. Compare a few MB against 15 MB with a `--dry-run --limit
+  500` before settling on it.
+* **Fastest of all: run it where the files are.** A NAS with a GPU, or a
+  desktop with the library on a local disk, takes the network out of the
+  picture entirely.
 
 ### Rule of thumb
 
@@ -611,13 +691,42 @@ your bottleneck; tune that and nothing else.
 
 ## Other applications
 
-Pillion writes plain, standard XMP, so in principle any application
-that reads keyword fields from sidecars can use the tags. digiKam is the only
-one I've tested in depth so far. Reports for darktable, Immich, Lightroom,
-Capture One and others are welcome.
+Pillion was built for digiKam, but it writes plain XMP that any program can
+read. What decides whether another application picks the tags up is:
+
+1. **Does it read sidecars at all,** and for which file types?
+2. **Which sidecar name does it look for:** `IMG_1234.CR2.xmp` (`ext`, the
+   default) or `IMG_1234.xmp` (`base`)? See [Sidecar file name](#sidecar-file-name).
+3. **Which keyword field does it read:** flat `dc:subject` (always written),
+   digiKam's `digiKam:TagsList` (always written), or Adobe's
+   `lr:hierarchicalSubject` (written with `--lr-hierarchy`)?
+4. **Does it write the sidecar back,** and if so does it keep fields it doesn't
+   know about? Pillion itself always merges and preserves everything already
+   in a sidecar, but other programs may not.
+
+Here's what I know so far. Only digiKam is tested by me; the rest comes from
+each project's documentation or user reports, so try it on a copy first.
+
+| Application | Reads Pillion's tags? | Use | Notes |
+|---|---|---|---|
+| **digiKam** | Yes, tested | defaults | Reads `digiKam:TagsList` first, so tags arrive as `ai/…`. Everything in [Using it with digiKam](#using-it-with-digikam) applies. |
+| **Immich** | Yes, documented | defaults | Reads `digiKam:TagsList`, then `lr:hierarchicalSubject`, then keywords, using the first one present, so tags arrive as hierarchical `ai/…` tags. Prefers `IMG_1234.jpg.xmp`. Rerun its metadata extraction job after tagging. Immich can also write sidecars when you edit tags in it, so check how that's configured for your library. |
+| **darktable** | Should, untested | `ext` or `base` | darktable's own sidecars use the same `ext` name, so it will treat Pillion's file as its own and also write its edit history into it. With `--sidecar-style base` darktable instead imports `IMG_1234.xmp` once as a foreign sidecar and never writes to it; add `--lr-hierarchy`, because darktable takes the hierarchy from `lr:hierarchicalSubject` and otherwise falls back to the flat keywords. |
+| **PhotoPrism** | Partly, documented | defaults | Reads `dc:subject` from sidecars into its searchable subject/keywords. Its XMP reader handles a limited set of fields and doesn't use the hierarchy. |
+| **Lightroom Classic** | Raw files only | `base` + `--lr-hierarchy` | Only reads sidecars for raw files, named `IMG_1234.xmp`. For JPEG, TIFF and DNG it reads metadata from inside the file, which Pillion never touches. Use *Metadata → Read Metadata from Files*. |
+| **Capture One** | Should, untested | `base` | Documents reading `.xmp` sidecars (keywords included); see its *Auto Sync Sidecar XMP* preference. |
+| **XnView MP** | Unreliable | – | Users report it doesn't pick up keywords from sidecars it didn't write, apart from via *View → Update database from files*. |
+| **Anything using ExifTool or Exiv2** | Yes | any | Both read and write all of these fields, including Pillion's own namespace. |
+
+Reports for other applications (and corrections) are very welcome.
 
 ## Roadmap
 
+* **Watch mode in a Docker image,** so new photos are tagged as they arrive,
+  running on the NAS or any machine with a GPU.
+* **Optional remote models** through an OpenAI-compatible endpoint (LiteLLM,
+  Ollama, vLLM), so a vision-language model elsewhere on the network can add
+  captions or extra tags.
 * Calibrate the multi-resolution fusion against a labelled benchmark.
 * Optional natural-language captions (`dc:description`) from a vision-language
   model.
