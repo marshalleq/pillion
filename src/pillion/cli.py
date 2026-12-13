@@ -8,8 +8,12 @@ import sys
 from importlib.resources import files
 from pathlib import Path
 
-from . import __version__
-from .pipeline import Options, run
+# Apple Metal: run any operator MPS lacks on the CPU instead of failing.
+# Must be set before torch is imported.
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
+from . import __version__  # noqa: E402
+from .pipeline import Options, run  # noqa: E402
 
 
 def _load_overrides(path: Path | None) -> dict[str, float]:
@@ -73,7 +77,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--limit", type=int, help="stop after this many images (for testing)")
     ap.add_argument("--compile", choices=["auto", "yes", "no"], default="auto",
                     help="torch.compile the model: ~15%% faster after ~1 min warm-up "
-                         "(auto: only for runs of 2000+ images)")
+                         "(auto: NVIDIA GPUs, runs of 2000+ images)")
+    ap.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto",
+                    help="where to run the model (auto: NVIDIA CUDA, then Apple Metal, then CPU)")
     ap.add_argument("--no-progress", action="store_true",
                     help="plain periodic log lines instead of the live progress bar")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -101,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         state_path=None if (a.no_state or a.dry_run) else a.state,
         limit=a.limit,
         compile=a.compile,
+        device=a.device,
     )
     missing = [p for p in a.paths if not p.exists()]
     if missing:

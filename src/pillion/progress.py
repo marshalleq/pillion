@@ -64,7 +64,7 @@ class PlainProgress:
             if now - self.last >= self.interval or self.done + self.failed >= self.total:
                 self.last = now
                 left = (self.total - self.done - self.failed) / rate if rate else 0.0
-                print(f"  {self.done + self.failed}/{self.total}  {rate:.1f} img/s  "
+                print(f"  {self.done + self.failed}/{self.total}  {rate:.3g} img/s  "
                       f"{self.tags} tags  {self.failed} failed  ETA {_hms(left)}", flush=True)
 
 
@@ -84,7 +84,7 @@ class RichProgress:
             TextColumn("[bold]{task.description}"),
             BarColumn(bar_width=None),
             MofNCompleteColumn(),
-            TextColumn("[cyan]{task.fields[rate]:>5.1f} img/s"),
+            TextColumn("[cyan]{task.fields[rate]:>5.3g} img/s"),
             TextColumn("[green]{task.fields[tags]} tags"),
             TextColumn("[red]{task.fields[failed]} failed"),
             TimeElapsedColumn(),

@@ -55,8 +55,8 @@ handles metadata below, because the details matter.
 
 ## Features
 
-* **RAM++ Swin-L tagger** on the GPU (PyTorch, CUDA), 4,585 tags with per-tag
-  calibrated thresholds.
+* **RAM++ Swin-L tagger** on the GPU (PyTorch: NVIDIA CUDA on Linux, Apple
+  Metal on Apple Silicon Macs), 4,585 tags with per-tag calibrated thresholds.
 * **Multi-resolution tagging.** RAM++ was trained on 384×384 px images.
   Pillion also runs the same weights natively at 1152×1152 px and fuses
   the results, so small objects (a leash, a street pole, a ceiling fan) are
@@ -94,9 +94,16 @@ handles metadata below, because the details matter.
 
 ## Requirements
 
-* Linux. macOS and Windows are untested, though the code is portable Python.
-* An NVIDIA GPU with at least 8 GB of memory is strongly recommended (12 GB
-  or more for the default 384+1152 mode). CPU-only works, slowly.
+* **Linux with an NVIDIA GPU** is what I develop and run it on. At least 8 GB
+  of GPU memory is strongly recommended (12 GB or more for the default
+  384+1152 mode).
+* **macOS on Apple Silicon** (M1 or later) is supported through PyTorch's
+  Metal (MPS) backend and picked automatically. It's newer and less tested
+  than Linux; see [macOS](#macos) below.
+* Windows is untested, though the code is portable Python.
+* Without a GPU it falls back to the CPU, which works but manages well under
+  one image a second. Intel Macs are CPU-only (PyTorch no longer publishes
+  Intel Mac builds).
 * [ExifTool](https://exiftool.org/) on the `PATH`. Fedora:
   `dnf install perl-Image-ExifTool`; Debian/Ubuntu:
   `apt install libimage-exiftool-perl`; macOS: `brew install exiftool`.
@@ -120,6 +127,27 @@ uv run pillion ~/Pictures/2019
 
 The first run downloads the RAM++ weights (about 3 GB) from Hugging Face.
 
+### macOS
+
+Install ExifTool and uv (`brew install exiftool uv`), then follow the same
+steps. `uv sync` installs the standard PyTorch build, which includes Metal
+support, instead of the CUDA one, and Pillion runs on the Apple GPU without any
+extra options; the first log line says `on mps`. A few things differ from
+Linux:
+
+* **Speed.** Expect it to be several times slower than a recent NVIDIA card.
+  `torch.compile` is left off (it isn't a reliable win on Metal), and
+  `--scales 384` makes a much quicker first pass.
+* **Memory.** The GPU shares the Mac's RAM. On a 16 GB Mac, start with
+  `--batch-size 8`.
+* **Unsupported operations** fall back to the CPU automatically
+  (`PYTORCH_ENABLE_MPS_FALLBACK=1` is set for you) instead of failing.
+* **One machine at a time.** If you share a library between a Mac and a Linux
+  box, don't tag the same folders from both at once. Each machine keeps its own
+  state file, so the second one re-reads files the first has finished. It
+  leaves their sidecars untouched (nothing new to write), but it spends the
+  time running the model again.
+
 ### Common options
 
 | Option | Meaning |
@@ -135,7 +163,8 @@ The first run downloads the RAM++ weights (about 3 GB) from Hugging Face.
 | `--sidecar-style ext\|base\|auto` | Sidecar file naming (default `ext`); see below. |
 | `--lr-hierarchy` | Also write `lr:hierarchicalSubject` (see below). |
 | `--workers N` | Decode processes (default: CPU threads minus 2). |
-| `--compile yes\|no\|auto` | `torch.compile` the model: about 15 % faster after about a minute of warm-up (auto: runs of 2,000+ images). |
+| `--compile yes\|no\|auto` | `torch.compile` the model: about 15 % faster after about a minute of warm-up (auto: runs of 2,000+ images, NVIDIA only). |
+| `--device auto\|cuda\|mps\|cpu` | Where to run the model (auto: NVIDIA CUDA, then Apple Metal, then CPU). |
 | `--force` | Re-tag files already marked done. |
 | `--limit N` | Stop after N images (for testing). |
 | `--no-progress` | Plain log lines instead of the live progress bar. |
@@ -397,8 +426,9 @@ threshold is raised to 0.92 in `data/tag_overrides.txt`.
 
 ## Performance
 
-Measured on my machine, an RTX 4090 with a Ryzen 9 9950X3D (16 cores),
-PyTorch 2.11, fp16:
+Measured on my Linux machine, an RTX 4090 with a Ryzen 9 9950X3D (16 cores),
+PyTorch 2.11, fp16. I haven't benchmarked Apple Silicon yet; numbers from M-series
+Macs are welcome.
 
 | Stage | Throughput |
 |---|---|

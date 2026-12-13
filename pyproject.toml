@@ -24,7 +24,9 @@ dependencies = [
 pillion = "pillion.cli:main"
 
 [tool.uv.sources]
-torch = { index = "pytorch-cu128" }
+# NVIDIA CUDA builds on Linux and Windows; macOS gets the standard PyPI build,
+# which includes Apple Metal (MPS) support.
+torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'linux' or sys_platform == 'win32'" }]
 
 [[tool.uv.index]]
 name = "pytorch-cu128"

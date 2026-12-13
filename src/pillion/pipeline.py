@@ -58,6 +58,7 @@ class Options:
     state_path: Path | None = None
     limit: int | None = None
     compile: str = "auto"  # auto | yes | no
+    device: str = "auto"  # auto | cuda | mps | cpu
 
     def settings_string(self) -> str:
         return (f"scales={'+'.join(map(str, self.scales))};margin={self.hires_margin};"
@@ -164,6 +165,23 @@ def _decode(path: str):
 # --------------------------------------------------------------------------
 
 
+def pick_device(requested: str = "auto") -> str:
+    """NVIDIA (cuda) first, then Apple Silicon (mps), then CPU."""
+    import torch
+
+    if requested != "auto":
+        if requested == "cuda" and not torch.cuda.is_available():
+            raise SystemExit("--device cuda: no CUDA GPU available to PyTorch")
+        if requested == "mps" and not torch.backends.mps.is_available():
+            raise SystemExit("--device mps: Apple Metal (MPS) is not available")
+        return requested
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
 class Tagger:
     def __init__(self, opts: Options, device: str = "cuda", compile_models: bool = False) -> None:
         import torch
@@ -173,7 +191,8 @@ class Tagger:
         self.torch = torch
         self.opts = opts
         self.device = device
-        dtype = torch.float16 if device.startswith("cuda") else torch.float32
+        # Half precision on GPUs (CUDA and Apple Metal); CPUs are faster in fp32.
+        dtype = torch.float32 if device == "cpu" else torch.float16
         base = ram_plus.build(opts.scales[0], device=device, dtype=dtype)
         self.models = [base]
         for s in opts.scales[1:]:
@@ -271,10 +290,15 @@ def run(paths: list[Path], opts: Options, show_progress: bool = True) -> Stats:
         if not todo:
             return stats
 
-        do_compile = opts.compile == "yes" or (opts.compile == "auto" and len(todo) >= 2000)
-        report(f"loading RAM++ at {'+'.join(map(str, opts.scales))} px"
+        device = pick_device(opts.device)
+        # torch.compile is only a reliable win on CUDA; elsewhere it is slow or unsupported.
+        do_compile = opts.compile == "yes" or (
+            opts.compile == "auto" and device == "cuda" and len(todo) >= 2000)
+        report(f"loading RAM++ at {'+'.join(map(str, opts.scales))} px on {device}"
                + (" (and compiling it, about a minute)" if do_compile else "") + " …")
-        tagger = Tagger(opts, compile_models=do_compile)
+        if device == "cpu":
+            report("warning: running on the CPU; expect well under 1 image/s")
+        tagger = Tagger(opts, device=device, compile_models=do_compile)
         prog.start(len(todo))
         stats.started = time.perf_counter()
         _run_tagging(todo, opts, tagger, state, settings, stats, prog, sc)
@@ -282,9 +306,14 @@ def run(paths: list[Path], opts: Options, show_progress: bool = True) -> Stats:
     el = time.perf_counter() - stats.started
     print(f"done: {stats.decoded} tagged, {stats.written} sidecars "
           f"{'planned' if opts.dry_run else 'written'}, {stats.tags_added} tags added, "
-          f"{stats.failed} failed, {el:.1f}s ({stats.decoded / el if el else 0:.1f} img/s)",
+          f"{stats.failed} failed, {el:.1f}s ({_rate(stats.decoded, el)} img/s)",
           file=sys.stderr)
     return stats
+
+
+def _rate(n: int, seconds: float) -> str:
+    r = n / seconds if seconds else 0.0
+    return f"{r:.1f}" if r >= 1 else f"{r:.2f}"
 
 
 def _run_tagging(todo, opts: Options, tagger: "Tagger", state: State, settings: str, stats: Stats,
