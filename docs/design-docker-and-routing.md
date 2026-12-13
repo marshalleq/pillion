@@ -67,3 +67,33 @@ What's needed, in both the local and Docker cases:
 * **Concurrency:** if a database is shared, writers on different machines
   must not corrupt it (SQLite over NFS is risky). Rebuild-from-sidecars or
   a per-machine database plus rebuild sidesteps this.
+
+## 4. Ongoing use with digiKam (watch mode)
+
+The first import of an existing library is the hard case: digiKam only
+reads tags from a sidecar in full for photos it has never seen, and for photos
+it already has, every import is a clean rescan that replaces database
+metadata with the files'. For ongoing use it gets much simpler:
+
+* **Tag before digiKam sees the photo.** Watch a staging/inbox folder, tag
+  photos as they land, then move them into the library (by hand or by a
+  rule once tagged). digiKam reads new photos in full, so the tags arrive with
+  no import step. This should be the default watch-mode workflow.
+* **Photos already in digiKam.** Once digiKam writes everything to sidecars
+  ("Write to XMP sidecar only" with the information boxes ticked), the files
+  hold everything the database does, so a clean rescan loses nothing. Then
+  "Rescan file when files are modified" can stay on permanently and digiKam
+  picks up Pillion's changes at each startup.
+* **No live pickup over the network.** digiKam's album monitoring relies on
+  local file-change notifications, which don't fire on a client when another
+  machine (e.g. a container on the NAS) writes the file. Changes arrive at
+  the next startup scan or a manual maintenance sync.
+* **Open: edit-order guard.** If the user edits a photo in digiKam after
+  Pillion wrote its sidecar but before digiKam re-read it, digiKam writes
+  its older tag list over Pillion's. Pillion can't tell that from a
+  deliberate deletion. A possible heuristic: if *every* tag Pillion
+  suggested disappeared at once while other tags remain, treat it as an
+  overwrite and restore, or flag it. Needs thought before building.
+* **Two digiKam instances on one replicated database** (e.g. Linux and Mac):
+  whichever starts first does the rescan and replication carries it across.
+  Untested.
