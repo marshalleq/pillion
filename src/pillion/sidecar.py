@@ -109,6 +109,11 @@ class ExifTool:
         self._n = 0
 
     def run(self, args: list[str]) -> tuple[str, str]:
+        # Arguments are sent one per line, and keywords come from image files: a
+        # line break would add options of the file author's choosing (-if runs code).
+        for arg in args:
+            if "\n" in arg or "\r" in arg:
+                raise ValueError(f"line break in a keyword or file name: {arg!r}")
         with self._lock:
             self._n += 1
             tag = f"{{ready{self._n}}}"

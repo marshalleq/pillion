@@ -5,7 +5,7 @@ Run: PYTHONPATH=src python3 tests/test_sidecar_seed.py
 import tempfile
 from pathlib import Path
 
-from pillion.sidecar import Existing, plan_update
+from pillion.sidecar import ExifTool, Existing, plan_update
 
 with tempfile.TemporaryDirectory() as d:
     side_path = Path(d) / "a.cr2.xmp"
@@ -29,3 +29,17 @@ with tempfile.TemporaryDirectory() as d:
     p = plan_update(image, side_path, ours, embedded, tags, "ai", False)
     assert p.tagslist == ["ai/beach"], p.tagslist
 print("ok")
+
+# A value with a line break would become extra exiftool options (and -if runs code).
+et = ExifTool()
+try:
+    for bad in ("-XMP-dc:Subject=a\n-ver", "-XMP-dc:Subject=a\r-ver"):
+        try:
+            et.run([bad])
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad!r}")
+    assert et.run(["-ver"])[0]  # still usable afterwards
+finally:
+    et.close()
+print("ok: line breaks rejected")
