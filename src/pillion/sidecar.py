@@ -178,7 +178,13 @@ def plan_update(image: Path, sidecar: Path, side: Existing, embedded: Existing,
                 tags: list[tuple[str, float]], root: str, write_lr: bool) -> Plan:
     """Work out the new keyword lists without touching anything on disk."""
     creates = not sidecar.exists()
-    base = side if not creates else embedded  # seed a new sidecar from the image's own keywords
+    base = side
+    if creates or not side.suggested:
+        # First visit. digiKam reads a sidecar field in place of the image's, so any
+        # keyword field the sidecar lacks is taken from the image before we add to it.
+        base = Existing(subject=side.subject or embedded.subject,
+                        tagslist=side.tagslist or embedded.tagslist,
+                        hierarchical=side.hierarchical or embedded.hierarchical)
     root = root.strip("/")
 
     def path_of(t: str) -> str:

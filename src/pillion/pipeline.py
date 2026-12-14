@@ -342,7 +342,7 @@ def _run_tagging(todo, opts: Options, tagger: "Tagger", state: State, settings: 
                     side_path = sc.choose_sidecar(image, opts.sidecar_style)
                     with sidecar_lock(side_path):
                         side = et.read(side_path)
-                        embedded = et.read(image) if not side_path.exists() else sc.Existing()
+                        embedded = et.read(image) if not side.suggested else sc.Existing()
                         plan = sc.plan_update(image, side_path, side, embedded, tags, opts.root,
                                               opts.write_lr)
                         if opts.dry_run:
