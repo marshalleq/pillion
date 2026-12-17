@@ -149,11 +149,16 @@ support, instead of the CUDA one, and Pillion runs on the Apple GPU without any
 extra options; the first log line says `on mps`. A few things differ from
 Linux:
 
-* **Speed.** Expect it to be several times slower than a recent NVIDIA card.
+* **Speed.** Expect it to be many times slower than a recent NVIDIA card. On an
+  M1 Pro (32 GB): `--scales 384` about 7.5 images a second, `--scales 384,768`
+  about 1.8, and the default `384,1152` about 0.95. The high-resolution
+  passes are what cost the time.
   `torch.compile` is left off (it isn't a reliable win on Metal), and
   `--scales 384` makes a much quicker first pass.
-* **Memory.** The GPU shares the Mac's RAM. On a 16 GB Mac, start with
-  `--batch-size 8`.
+* **Memory.** The GPU shares the Mac's RAM, so the batch size defaults to 4
+  here (16 elsewhere). At the default resolution a batch of 16 outgrew 32 GB
+  and made the Mac swap heavily. A batch of 4 is no slower than 2, and 8 was
+  slower still.
 * **Unsupported operations** fall back to the CPU automatically
   (`PYTORCH_ENABLE_MPS_FALLBACK=1` is set for you) instead of failing.
 * **One machine at a time.** If you share a library between a Mac and a Linux
@@ -161,6 +166,17 @@ Linux:
   state file, so the second one re-reads files the first has finished. It
   leaves their sidecars untouched (nothing new to write), but it spends the
   time running the model again.
+* **Your Pictures folder is safe to point it at.** Pillion never looks inside
+  an Apple Photos library (any folder ending in `.photoslibrary`), which Photos
+  manages itself, so you can tag everything else in one go:
+
+  ```sh
+  uv run pillion --dry-run ~/Pictures   # preview first
+  uv run pillion ~/Pictures
+  ```
+
+  It also skips hidden folders, and `.git`, `@eaDir`, `#recycle`,
+  `$RECYCLE.BIN`, `.Trash` and similar system folders.
 
 ### Common options
 
@@ -172,6 +188,7 @@ Linux:
 | `--scales 384,1152` | Default: best small-object recall. |
 | `--threshold-scale 1.1` | Fewer, surer tags (multiplies RAM++'s per-tag thresholds). |
 | `--exclude blanket,stand` | Never write these tags. |
+| `--exclude-dir DIR` | Skip this folder and everything under it. Repeat for several (`--exclude-dir ~/Pictures/Scans --exclude-dir ~/Pictures/Exports`). |
 | `--overrides my.txt` | Per-tag thresholds (`tag<TAB>threshold`), applied on top of the built-in ones. |
 | `--root ai` | Parent tag for the hierarchy (default `ai`, giving `ai/sailboat`). Use `--root ''` for none. |
 | `--sidecar-style ext\|base\|auto` | Sidecar file naming (default `ext`); see below. |
@@ -184,6 +201,10 @@ Linux:
 | `--no-progress` | Plain log lines instead of the live progress bar. |
 
 Run `pillion --help` for everything.
+
+**Stopping.** Press Ctrl-C once to stop cleanly: it writes the sidecars for
+images already tagged, then exits within seconds. Press it a second time to quit
+immediately. Either way it is safe, and a re-run carries on where it stopped.
 
 ## How the tags are stored
 
@@ -247,25 +268,75 @@ your application reads.
 2. See which namings your folders already have, and run Pillion with the
    matching `--sidecar-style`.
 3. If you want to change naming, or Pillion has already written the other one,
-   copy the people across with digiKam closed, before anything rereads the
-   files. `--into ext` copies into `IMG_1234.CR2.xmp`; `--into base` copies
-   into `IMG_1234.xmp`. Choose the one digiKam will read:
-
-   ```sh
-   python3 tools/merge_people.py /path/to/photos ~/pillion-merge --into ext          # report
-   python3 tools/merge_people.py /path/to/photos ~/pillion-merge --into ext --apply  # do it
-   ```
-
-   It adds people tags and face regions only (where the target file does not
-   exist yet, it copies the whole source file), and backs up each sidecar it
-   changes. **Ratings, labels, captions, GPS and your other keywords are not
-   copied**, so keep your backup. `IMG_1234.xmp` is shared by a raw and its
-   JPEG, so merging into it combines the people from both.
+   [convert the folder](#converting-sidecars-between-naming-styles) with digiKam
+   closed, before anything rereads the files.
 4. Reread one album and check it before doing the whole library.
 
 If it has already happened, stop digiKam on every computer and turn off
 *"Scan for new items at startup"* and *"Rescan file when files are modified"*.
-The names are still in your old sidecars: run the merge, then reread.
+The names are still in your old sidecars: run the conversion, then reread.
+
+### Converting sidecars between naming styles
+
+`pillion-sidecars` converts a folder's sidecars from one naming style to the
+other, in either direction, without touching your images:
+
+| `--to` | Result | For |
+|---|---|---|
+| `ext` | `IMG_1234.CR2.xmp` | digiKam (default), darktable |
+| `base` | `IMG_1234.xmp` | Adobe, Capture One and other "commercial" programs, and digiKam with *"compatible with commercial programs"* ticked |
+
+Use it when you switch application or setting, or when Pillion and your
+application ended up using different names.
+
+**Steps**
+
+1. Close your photo application on every computer, and back up its database.
+2. Preview. This only reports and writes nothing:
+
+   ```sh
+   uv run pillion-sidecars /path/to/photos --to ext
+   ```
+
+   The last line says how many sidecars it read, how many it would add to, and
+   how many new files it would create. Any conflicts are listed above it.
+3. Apply:
+
+   ```sh
+   uv run pillion-sidecars /path/to/photos --to ext --apply
+   ```
+
+4. Make your application read the new names (for digiKam, tick or untick
+   *"compatible with commercial programs"* to match `--to`), then reread
+   metadata for one album and check it before doing the whole library.
+5. Run it again with no `--apply`. It should say `0 additions` and `0 to create`.
+
+**What it does**
+
+* Copies everything the target is missing: people, face regions, every keyword,
+  ratings, labels, captions, GPS and develop settings.
+* Only adds. A value the target already has is kept. If the two files disagree,
+  the report lists it as a conflict, so you can decide by hand.
+* If the target file doesn't exist, it is created as a copy of the source.
+* Leaves the old-style files where they are. Delete them yourself when you're
+  happy, or leave them: the application ignores them.
+* Saves the original of every sidecar it changes in `--backup-dir` (default
+  `~/.pillion-backups/<date-time>`), so a re-run never overwrites an earlier
+  backup. To undo, restore with `tar -xzf sidecars-before.tar.gz -C /` (the paths inside are absolute). Files it
+  created are listed in `created.txt`; delete those to undo them.
+* Needs ExifTool on the `PATH`, like the tagger.
+
+**Going `--to base` takes more care.** A raw file and its JPEG (`a.CR2` and
+`a.JPG`) each have their own `.ext` sidecar but share one `a.xmp`, so:
+
+* Their sidecars are merged into one. The report lists each such file, and the
+  keywords and people from both are combined.
+* Where they disagree on a rating, label or caption, the first one converted
+  wins. Check the conflict lines in the report.
+* Per-file details such as orientation can differ between the raw and the JPEG,
+  and only one can be kept.
+
+Going back with `--to ext` later gives both files the same combined metadata.
 
 ### Fields written
 
@@ -844,11 +915,6 @@ Reports for other applications (and corrections) are very welcome.
 
 ## Roadmap
 
-* **Migrating between sidecar namings** (`IMG_1234.CR2.xmp` and
-  `IMG_1234.xmp`, in either direction), for example to share a library with
-  Lightroom. It has to carry across everything, not just people as
-  `tools/merge_people.py` does: keywords, ratings, labels, captions, GPS and
-  face regions, with a report of conflicts before anything is written.
 * **Watch mode in a Docker image,** so new photos are tagged as they arrive,
   running on the NAS or any machine with a GPU, with the model either in the
   container or behind a model router (e.g. LiteLLM).

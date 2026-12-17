@@ -96,6 +96,9 @@ class Plan:
     unchanged: bool = False
 
 
+PROCESSES: list[subprocess.Popen] = []  # every ExifTool started, so a hard exit can kill them
+
+
 class ExifTool:
     """A persistent ``exiftool -stay_open`` process. Thread-safe per instance."""
 
@@ -104,9 +107,10 @@ class ExifTool:
         self._p = subprocess.Popen(
             [executable, "-config", CONFIG, "-stay_open", "True", "-@", "-"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            bufsize=0,
+            bufsize=0, start_new_session=True,  # a terminal Ctrl-C must not kill it mid-write
         )
         self._n = 0
+        PROCESSES.append(self._p)
 
     def run(self, args: list[str]) -> tuple[str, str]:
         # Arguments are sent one per line, and keywords come from image files: a

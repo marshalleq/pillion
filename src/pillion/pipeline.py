@@ -18,11 +18,13 @@ from __future__ import annotations
 import multiprocessing as mp
 import os
 import queue
+import signal
 import sqlite3
 import sys
 import threading
 import time
 from collections.abc import Iterable, Iterator
+import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,7 +32,8 @@ import numpy as np
 
 from . import loader
 
-SKIP_DIRS = {".git", "@eaDir", ".thumbnails", "#recycle", ".Trash", ".dtrash", "lost+found"}
+# Directories never walked. Also any *.photoslibrary: Apple Photos manages that bundle itself.
+SKIP_DIRS = {".git", "@eaDir", ".thumbnails", "#recycle", "$RECYCLE.BIN", ".Trash", ".dtrash", "lost+found"}
 
 
 # --------------------------------------------------------------------------
@@ -45,11 +48,12 @@ class Options:
     threshold_scale: float = 1.0
     overrides: dict[str, float] = field(default_factory=dict)
     exclude_tags: set[str] = field(default_factory=set)
+    exclude_dirs: tuple[Path, ...] = ()
     max_tags: int = 30
     root: str = "ai"
     sidecar_style: str = "ext"
     write_lr: bool = False
-    batch_size: int = 16
+    batch_size: int | None = None  # default: 16, or 4 on Apple Metal (see run)
     workers: int = max(1, (os.cpu_count() or 4) - 2)
     writers: int = 4
     dry_run: bool = False
@@ -70,13 +74,14 @@ class Options:
 # --------------------------------------------------------------------------
 
 
-def discover(paths: Iterable[Path]) -> Iterator[Path]:
+def discover(paths: Iterable[Path], exclude_dirs: Iterable[Path] = ()) -> Iterator[Path]:
+    excluded = {d.resolve() for d in exclude_dirs}
     for root in paths:
         if root.is_file():
             if loader.is_image(root):
                 yield root
             continue
-        stack = [root]
+        stack = [] if root.resolve() in excluded else [root]
         while stack:
             d = stack.pop()
             try:
@@ -87,10 +92,11 @@ def discover(paths: Iterable[Path]) -> Iterator[Path]:
                 continue
             subdirs = []
             for e in entries:
-                if e.name.startswith(".") or e.name in SKIP_DIRS:
+                if e.name.startswith(".") or e.name in SKIP_DIRS or e.name.endswith(".photoslibrary"):
                     continue
                 if e.is_dir(follow_symlinks=False):
-                    subdirs.append(Path(e.path))
+                    if Path(e.path).resolve() not in excluded:
+                        subdirs.append(Path(e.path))
                 elif e.is_file() and loader.is_image(Path(e.name)):
                     yield Path(e.path)
             stack.extend(reversed(subdirs))
@@ -143,6 +149,7 @@ _W_OPTS: tuple | None = None
 def _init_worker(scales: tuple[int, ...], allow_mono: bool) -> None:
     global _W_OPTS
     _W_OPTS = (scales, allow_mono)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # the main process stops the pool
     # Workers must not compete with each other for cores via BLAS/OpenMP.
     os.environ["OMP_NUM_THREADS"] = "1"
 
@@ -264,18 +271,49 @@ class Stats:
     started: float = field(default_factory=time.perf_counter)
 
 
+def _watch_interrupts() -> threading.Event:
+    """First Ctrl-C asks the run to stop cleanly; a second one exits at once.
+
+    Python only runs signal handlers between bytecodes, which can be minutes away while the main
+    thread sits in a GPU call under memory pressure. The C-level handler writes each signal to a
+    pipe whatever thread it lands on, and a watcher thread reads that pipe, so it reacts at once.
+    """
+    from . import sidecar as sc
+
+    stop = threading.Event()
+    rd, wr = os.pipe()
+    os.set_blocking(wr, False)
+    signal.set_wakeup_fd(wr, warn_on_full_buffer=False)
+    signal.signal(signal.SIGINT, lambda *_: None)  # no KeyboardInterrupt: the watcher decides
+
+    def watch() -> None:
+        os.read(rd, 1)
+        stop.set()
+        print("\nstopping: writing what is already tagged (Ctrl-C again to quit now)", file=sys.stderr)
+        os.read(rd, 1)
+        for child in mp.active_children():
+            child.kill()
+        for proc in sc.PROCESSES:
+            proc.kill()
+        os._exit(130)
+
+    threading.Thread(target=watch, daemon=True).start()
+    return stop
+
+
 def run(paths: list[Path], opts: Options, show_progress: bool = True) -> Stats:
     from . import progress as progress_mod
     from . import sidecar as sc
 
     stats = Stats()
+    stop = _watch_interrupts()
     state = State(opts.state_path)
     settings = opts.settings_string()
 
     with progress_mod.make(show_progress) as prog:
         report = prog.log
         todo: list[str] = []
-        for p in discover(paths):
+        for p in discover(paths, opts.exclude_dirs):
             stats.found += 1
             if not opts.force and state.is_done(p, settings):
                 stats.skipped += 1
@@ -283,14 +321,16 @@ def run(paths: list[Path], opts: Options, show_progress: bool = True) -> Stats:
                 todo.append(str(p))
             if stats.found % 200 == 0:
                 prog.discovering(stats.found, stats.skipped)
-            if opts.limit and len(todo) >= opts.limit:
+            if stop.is_set() or (opts.limit and len(todo) >= opts.limit):
                 break
         prog.discovering(stats.found, stats.skipped)
         report(f"{stats.found} images found, {stats.skipped} already done, {len(todo)} to tag")
-        if not todo:
+        if not todo or stop.is_set():
             return stats
 
         device = pick_device(opts.device)
+        if opts.batch_size is None:  # at 1152 px a batch of 16 outgrows the Mac's shared memory and thrashes swap
+            opts = dataclasses.replace(opts, batch_size=4 if device == "mps" else 16)
         # torch.compile is only a reliable win on CUDA; elsewhere it is slow or unsupported.
         do_compile = opts.compile == "yes" or (
             opts.compile == "auto" and device == "cuda" and len(todo) >= 2000)
@@ -301,7 +341,7 @@ def run(paths: list[Path], opts: Options, show_progress: bool = True) -> Stats:
         tagger = Tagger(opts, device=device, compile_models=do_compile)
         prog.start(len(todo))
         stats.started = time.perf_counter()
-        _run_tagging(todo, opts, tagger, state, settings, stats, prog, sc)
+        _run_tagging(todo, opts, tagger, state, settings, stats, prog, sc, stop)
 
     el = time.perf_counter() - stats.started
     print(f"done: {stats.decoded} tagged, {stats.written} sidecars "
@@ -317,7 +357,7 @@ def _rate(n: int, seconds: float) -> str:
 
 
 def _run_tagging(todo, opts: Options, tagger: "Tagger", state: State, settings: str, stats: Stats,
-                 prog, sc) -> None:
+                 prog, sc, stop: threading.Event) -> None:
     report = prog.log
     wq: queue.Queue = queue.Queue(maxsize=256)
     lock = threading.Lock()
@@ -394,7 +434,9 @@ def _run_tagging(todo, opts: Options, tagger: "Tagger", state: State, settings: 
 
     def throttled():
         for p in todo:
-            in_flight.acquire()
+            while not in_flight.acquire(timeout=0.5):
+                if stop.is_set():  # the pool cannot shut down while this feeder is blocked
+                    return
             yield p
 
     try:
@@ -402,6 +444,8 @@ def _run_tagging(todo, opts: Options, tagger: "Tagger", state: State, settings: 
                       initargs=(opts.scales, opts.allow_mono_preview)) as pool:
             for path, views, source, dt, err in pool.imap_unordered(_decode, throttled(),
                                                                     chunksize=2):
+                if stop.is_set():
+                    break
                 in_flight.release()
                 stats.decode_time += dt
                 if err:
@@ -414,7 +458,8 @@ def _run_tagging(todo, opts: Options, tagger: "Tagger", state: State, settings: 
                 batch_views.append(views)
                 if len(batch_paths) >= opts.batch_size:
                     flush()
-            flush()
+            if not stop.is_set():
+                flush()
     finally:
         for _ in writers:
             wq.put(None)

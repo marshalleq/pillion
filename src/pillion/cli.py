@@ -55,6 +55,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="multiply RAM++'s per-tag thresholds (>1 = fewer, surer tags)")
     ap.add_argument("--overrides", type=Path, help="extra per-tag threshold file (tag<TAB>threshold)")
     ap.add_argument("--exclude", default="", help="comma-separated tags never to write")
+    ap.add_argument("--exclude-dir", type=Path, action="append", default=[], metavar="DIR",
+                    help="skip this folder and everything under it (repeatable)")
     ap.add_argument("--max-tags", type=int, default=30, help="at most this many tags per image")
     ap.add_argument("--root", default="ai",
                     help="parent of the hierarchical tags: 'ai' (default) gives ai/sailboat; '' for none")
@@ -66,7 +68,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="also write lr:hierarchicalSubject (Adobe's hierarchical keyword field)")
     ap.add_argument("--allow-mono-preview", dest="allow_mono", action="store_true",
                     help="use black-and-white raw previews as-is instead of decoding the raw data")
-    ap.add_argument("--batch-size", type=int, default=16)
+    ap.add_argument("--batch-size", type=int,
+                    help="images per GPU batch (default 16; 4 on Apple Metal, where more can run out of memory)")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 4) - 2),
                     help="decode processes (default: CPU threads - 2)")
     ap.add_argument("--writers", type=int, default=4, help="sidecar writer threads (default 4)")
@@ -94,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
         threshold_scale=a.threshold_scale,
         overrides=_load_overrides(a.overrides),
         exclude_tags={t.strip() for t in a.exclude.split(",") if t.strip()},
+        exclude_dirs=tuple(a.exclude_dir),
         max_tags=a.max_tags,
         root=a.root,
         sidecar_style=a.sidecar_style,

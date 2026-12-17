@@ -22,6 +22,7 @@ dependencies = [
 
 [project.scripts]
 pillion = "pillion.cli:main"
+pillion-sidecars = "pillion.convert:main"
 
 [tool.uv.sources]
 # NVIDIA CUDA builds on Linux and Windows; macOS gets the standard PyPI build,

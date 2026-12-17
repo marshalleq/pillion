@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Self-check for merge_people.py, both directions. Needs ExifTool."""
+"""Self-check for pillion-sidecars, both directions. Needs ExifTool.
+
+Run: PYTHONPATH=src python3 tests/test_convert.py
+"""
 import json, os, subprocess, sys, tempfile
 
-TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "merge_people.py")
+TOOL = ["-m", "pillion.convert"]
 
 
 def tags(path):
@@ -16,7 +19,7 @@ def sidecar(path, *values):
 
 
 def run(root, work, into):
-    subprocess.run([sys.executable, TOOL, root, work, "--into", into, "--apply"],
+    subprocess.run([sys.executable, *TOOL, root, "--backup-dir", work, "--to", into, "--apply"],
                    check=True, capture_output=True)
 
 
@@ -31,7 +34,7 @@ for into in ("ext", "base"):
             sidecar(p("a.xmp"), "People/Alex", "holiday")
             sidecar(p("a.cr2.xmp"), "ai/beach")
             run(root, os.path.join(d, "w"), into)
-            assert tags(p("a.cr2.xmp")) == ["People/Alex", "ai/beach"], tags(p("a.cr2.xmp"))
+            assert tags(p("a.cr2.xmp")) == ["People/Alex", "ai/beach", "holiday"], tags(p("a.cr2.xmp"))
             assert tags(p("a.jpg.xmp")) == ["People/Alex", "holiday"]  # created as a copy
         else:
             sidecar(p("a.xmp"), "ai/beach")
@@ -47,7 +50,7 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(["exiftool", "-q", "-E", "-XMP-digiKam:TagsList+=People/A&#xa;-ver",
                     os.path.join(root, "a.xmp")], check=True)
     sidecar(os.path.join(root, "a.cr2.xmp"), "ai/beach")
-    r = subprocess.run([sys.executable, TOOL, root, os.path.join(d, "w"), "--into", "ext", "--apply"],
+    r = subprocess.run([sys.executable, *TOOL, root, "--backup-dir", os.path.join(d, "w"), "--to", "ext", "--apply"],
                        capture_output=True, text=True)
     assert r.returncode and "line break" in r.stderr, r.stderr
     assert tags(os.path.join(root, "a.cr2.xmp")) == ["ai/beach"]
