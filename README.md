@@ -151,10 +151,16 @@ Linux:
 
 * **Speed.** Expect it to be many times slower than a recent NVIDIA card. On an
   M1 Pro (32 GB): `--scales 384` about 7.5 images a second, `--scales 384,768`
-  about 1.8, and the default `384,1152` about 0.95. The high-resolution
-  passes are what cost the time.
+  about 1.8, and the default `384,1152` about 1.18 (on a real
+  library run). The high-resolution passes are what cost the time.
   `torch.compile` is left off (it isn't a reliable win on Metal), and
   `--scales 384` makes a much quicker first pass.
+* **Spare RAM needed.** Plan on about 12 GB free for the default settings. On an
+  M1 Pro with 32 GB, a run at the default settings and the default batch of 4
+  peaked at about 11 GB (about 4.6 GB resident, the rest GPU memory the Mac
+  shares). The RAM++ weights alone are about 3 GB. I haven't measured
+  `--scales 384` on its own, which should need less. Your other apps count too:
+  if the Mac starts swapping, quit some, or lower `--batch-size` or `--scales`.
 * **Memory.** The GPU shares the Mac's RAM, so the batch size defaults to 4
   here (16 elsewhere). At the default resolution a batch of 16 outgrew 32 GB
   and made the Mac swap heavily. A batch of 4 is no slower than 2, and 8 was
